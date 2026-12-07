@@ -331,8 +331,8 @@ describe('bedrock-edv-storage HTTP API - edv-client', () => {
             id: meterId,
             controller: capabilityAgent.id,
             disabled: false,
-            limits: {operations: -1, storage: storageLimit},
-            usage: {operations: 0, storage: 0},
+            limits: {compute: -1, storage: storageLimit},
+            usage: {compute: 0, storage: 0},
             serviceId: zcapClient.id
           }
         };
@@ -407,7 +407,7 @@ describe('bedrock-edv-storage HTTP API - edv-client', () => {
       storageLimit = usage.storage;
       await meters.upsert({
         id: meterId, controller: capabilityAgent.id, serviceType: 'edv',
-        limits: {operations: -1, storage: storageLimit}
+        limits: {compute: -1, storage: storageLimit}
       });
 
       // growing an existing doc should fail at the storage limit
