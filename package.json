@@ -33,6 +33,7 @@
     "@digitalbazaar/ezcap-express": "^7.3.2",
     "assert-plus": "^1.0.0",
     "base58-universal": "^2.0.0",
+    "bson": "^6.10.4",
     "cidr-regex": "^5.0.5",
     "cors": "^2.8.6",
     "etag": "^1.8.1",

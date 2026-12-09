@@ -73,6 +73,49 @@ describe('docs.update API', () => {
       should.not.exist(record.uniqueAttributes);
     }
   });
+  it('should check the change in stored bytes when removing indexes',
+    async () => {
+      const doc = structuredClone(mockData.docWithUniqueAttributes);
+      const edvId = mockEdvId;
+      doc.id = await helpers.generateRandom();
+      doc.sequence = 2 ** 31 - 1;
+      await brEdvStorage.docs.insert({edvId, doc});
+      const before = await brEdvStorage.docs.getTotalSize({edvId});
+
+      doc.sequence++;
+      doc.indexed[0].attributes = [];
+      const {storage, write} = await brEdvStorage.docs._prepareUpdate({
+        edvId, doc
+      });
+      await brEdvStorage.docs._update(write);
+      const after = await brEdvStorage.docs.getTotalSize({edvId});
+      const record = await collection.findOne({
+        localEdvId: localMockEdvId, 'doc.id': doc.id
+      });
+      should.not.exist(record.attributes);
+      should.not.exist(record.uniqueAttributes);
+      storage.should.equal(after.size - before.size);
+    });
+  it('should fail if a document is inserted after preparing an upsert',
+    async () => {
+      const edvId = mockEdvId;
+      const doc = {...mockData.doc1, id: await helpers.generateRandom()};
+      const {write} = await brEdvStorage.docs._prepareUpdate({
+        edvId, doc: {...doc, sequence: doc.sequence + 1}
+      });
+      await brEdvStorage.docs.insert({edvId, doc});
+
+      let error;
+      try {
+        await brEdvStorage.docs._update(write);
+      } catch(e) {
+        error = e;
+      }
+      should.exist(error);
+      error.details.httpStatusCode.should.equal(409);
+      const {doc: stored} = await brEdvStorage.docs.get({edvId, id: doc.id});
+      stored.sequence.should.equal(doc.sequence);
+    });
   it('should fail to update a document with max safe sequence', async () => {
     let error;
     const doc = {...mockData.doc1, sequence: Number.MAX_SAFE_INTEGER};
