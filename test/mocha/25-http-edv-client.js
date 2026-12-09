@@ -16,7 +16,7 @@ import '@bedrock/edv-storage';
 // import to test doc compatibility version
 import {
   _setDocumentCompatibilityVersion,
-  DOC_COMPATIBILITY_VERSION
+  DOC_COMPATIBILITY_VERSION, getTotalSize
 } from '@bedrock/edv-storage/lib/storage/docs.js';
 
 let urls;
@@ -305,6 +305,8 @@ describe('bedrock-edv-storage HTTP API - edv-client', () => {
   describe('update with meter limits', () => {
     let capabilityAgent;
     let edvClient;
+    let meterId;
+    let storageLimit = 1024 * 1024;
     let stub;
 
     before(async () => {
@@ -318,10 +320,7 @@ describe('bedrock-edv-storage HTTP API - edv-client', () => {
         {capabilityAgent, keystoreAgent, urls});
       ({edvClient} = createEdvResult);
       const {edvConfig} = createEdvResult;
-      const {meterId} = edvConfig;
-
-      const {storageCost} = config['edv-storage'];
-      const twoDocs = storageCost.edv + storageCost.document * 2;
+      ({meterId} = edvConfig);
 
       // stub response from server using limits for meter
       const {ZCAP_CLIENTS} = meters._getZcapClients();
@@ -332,7 +331,7 @@ describe('bedrock-edv-storage HTTP API - edv-client', () => {
             id: meterId,
             controller: capabilityAgent.id,
             disabled: false,
-            limits: {operations: -1, storage: twoDocs},
+            limits: {operations: -1, storage: storageLimit},
             usage: {operations: 0, storage: 0},
             serviceId: zcapClient.id
           }
@@ -400,6 +399,36 @@ describe('bedrock-edv-storage HTTP API - edv-client', () => {
       // wait and flush use cache
       await delay(250);
       await meters._flushUseCache();
+
+      const {size} = await getTotalSize({edvId: edvClient.id});
+      const {storageCost} = config['edv-storage'];
+      const {meter: {usage}} = await meters.get({id: meterId});
+      usage.storage.should.equal(storageCost.edv + size);
+      storageLimit = usage.storage;
+      await meters.upsert({
+        id: meterId, controller: capabilityAgent.id, serviceType: 'edv',
+        limits: {operations: -1, storage: storageLimit}
+      });
+
+      // growing an existing doc should fail at the storage limit
+      {
+        const larger = structuredClone(updatedDoc);
+        larger.content.apples = 'a'.repeat(4096);
+        let result;
+        let err;
+        try {
+          result = await edvClient.update({
+            doc: larger,
+            invocationSigner: capabilityAgent.getSigner()
+          });
+        } catch(e) {
+          err = e;
+        }
+        should.exist(err);
+        should.not.exist(result);
+        err.status.should.equal(403);
+        err.data.type.should.equal('NotAllowedError');
+      }
 
       // insert another doc should fail due to meter limits
       {
