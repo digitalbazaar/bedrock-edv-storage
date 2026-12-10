@@ -84,12 +84,8 @@ describe('docs.update API', () => {
 
       doc.sequence++;
       doc.indexed[0].attributes = [];
-      let storage;
-      await brEdvStorage.docs.update({
-        edvId, doc,
-        storageGuard: ({storage: change}) => {
-          storage = change;
-        }
+      const {storage} = await brEdvStorage.docs.update({
+        edvId, doc, returnDetails: true, storageGuard: () => false
       });
       const after = await brEdvStorage.docs.getTotalSize({edvId});
       const record = await collection.findOne({
@@ -99,24 +95,19 @@ describe('docs.update API', () => {
       should.not.exist(record.uniqueAttributes);
       storage.should.equal(after.size - before.size);
     });
-  it('should fail if a document is inserted after preparing an upsert',
-    async () => {
-      const edvId = mockEdvId;
-      const doc = {...mockData.doc1, id: await helpers.generateRandom()};
-      let error;
-      try {
-        await brEdvStorage.docs.update({
-          edvId, doc: {...doc, sequence: doc.sequence + 1},
-          storageGuard: () => brEdvStorage.docs.insert({edvId, doc})
-        });
-      } catch(e) {
-        error = e;
-      }
-      should.exist(error);
-      error.details.httpStatusCode.should.equal(409);
-      const {doc: stored} = await brEdvStorage.docs.get({edvId, id: doc.id});
-      stored.sequence.should.equal(doc.sequence);
+  it('should use the record inserted while the guard runs', async () => {
+    const edvId = mockEdvId;
+    const doc = {...mockData.doc1, id: await helpers.generateRandom()};
+    const result = await brEdvStorage.docs.update({
+      edvId, doc: {...doc, sequence: doc.sequence + 1}, returnDetails: true,
+      storageGuard: () => brEdvStorage.docs.insert({edvId, doc})
     });
+    result.modified.should.equal(true);
+    result.upserted.should.equal(false);
+    result.storage.should.equal(0);
+    const {doc: stored} = await brEdvStorage.docs.get({edvId, id: doc.id});
+    stored.sequence.should.equal(doc.sequence + 1);
+  });
   it('should fail to update a document with max safe sequence', async () => {
     let error;
     const doc = {...mockData.doc1, sequence: Number.MAX_SAFE_INTEGER};
