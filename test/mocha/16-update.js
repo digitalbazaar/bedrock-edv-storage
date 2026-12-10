@@ -84,10 +84,13 @@ describe('docs.update API', () => {
 
       doc.sequence++;
       doc.indexed[0].attributes = [];
-      const {storage, write} = await brEdvStorage.docs._prepareUpdate({
-        edvId, doc
+      let storage;
+      await brEdvStorage.docs.update({
+        edvId, doc,
+        storageGuard: ({storage: change}) => {
+          storage = change;
+        }
       });
-      await brEdvStorage.docs._update(write);
       const after = await brEdvStorage.docs.getTotalSize({edvId});
       const record = await collection.findOne({
         localEdvId: localMockEdvId, 'doc.id': doc.id
@@ -100,14 +103,12 @@ describe('docs.update API', () => {
     async () => {
       const edvId = mockEdvId;
       const doc = {...mockData.doc1, id: await helpers.generateRandom()};
-      const {write} = await brEdvStorage.docs._prepareUpdate({
-        edvId, doc: {...doc, sequence: doc.sequence + 1}
-      });
-      await brEdvStorage.docs.insert({edvId, doc});
-
       let error;
       try {
-        await brEdvStorage.docs._update(write);
+        await brEdvStorage.docs.update({
+          edvId, doc: {...doc, sequence: doc.sequence + 1},
+          storageGuard: () => brEdvStorage.docs.insert({edvId, doc})
+        });
       } catch(e) {
         error = e;
       }

@@ -279,27 +279,26 @@ describe('chunks API', () => {
     await brEdvStorage.docs.insert({edvId: mockEdvId, doc});
     const options = {edvId: mockEdvId, docId: doc.id};
     const chunk = {index: 0, offset: 0, sequence: doc.sequence, jwe: doc.jwe};
-    const insert = await brEdvStorage.chunks._prepareUpdate({
-      ...options, chunk
-    });
-    await brEdvStorage.chunks._update(insert.write);
+    let storage;
+    const storageGuard = ({storage: change}) => {
+      storage = change;
+    };
+    await brEdvStorage.chunks.update({...options, chunk, storageGuard});
     const first = await brEdvStorage.chunks.getTotalSize(options);
-    insert.storage.should.equal(first.size);
+    storage.should.equal(first.size);
 
     chunk.jwe.ciphertext += 'aaaa';
-    const grow = await brEdvStorage.chunks._prepareUpdate({...options, chunk});
-    await brEdvStorage.chunks._update(grow.write);
+    await brEdvStorage.chunks.update({...options, chunk, storageGuard});
     const second = await brEdvStorage.chunks.getTotalSize(options);
-    grow.storage.should.equal(second.size - first.size);
-    grow.storage.should.equal(4);
+    storage.should.equal(second.size - first.size);
+    storage.should.equal(4);
 
     // the driver stores negative zero as a BSON double
     chunk.offset = -0;
-    const widen = await brEdvStorage.chunks._prepareUpdate({...options, chunk});
-    await brEdvStorage.chunks._update(widen.write);
+    await brEdvStorage.chunks.update({...options, chunk, storageGuard});
     const third = await brEdvStorage.chunks.getTotalSize(options);
-    widen.storage.should.equal(third.size - second.size);
-    widen.storage.should.equal(4);
+    storage.should.equal(third.size - second.size);
+    storage.should.equal(4);
 
     const removed = await brEdvStorage.chunks.remove({
       ...options, chunkIndex: 0, returnDetails: true
@@ -313,22 +312,50 @@ describe('chunks API', () => {
     repeated.storage.should.equal(0);
   });
 
+  it('should fail to replace a chunk when the storage guard rejects',
+    async () => {
+      const doc = structuredClone(mockData.doc1);
+      await brEdvStorage.docs.insert({edvId: mockEdvId, doc});
+      const options = {edvId: mockEdvId, docId: doc.id};
+      const chunk = {index: 0, offset: 0, sequence: doc.sequence, jwe: doc.jwe};
+      await brEdvStorage.chunks.update({...options, chunk});
+
+      const denied = new Error('Insufficient storage.');
+      const jwe = {...chunk.jwe, ciphertext: chunk.jwe.ciphertext + 'aaaa'};
+      let error;
+      try {
+        await brEdvStorage.chunks.update({
+          ...options, chunk: {...chunk, jwe},
+          storageGuard: async ({storage}) => {
+            storage.should.equal(4);
+            throw denied;
+          }
+        });
+      } catch(e) {
+        error = e;
+      }
+      should.exist(error);
+      error.should.equal(denied);
+      const {chunk: stored} = await brEdvStorage.chunks.get({
+        ...options, chunkIndex: 0
+      });
+      stored.jwe.ciphertext.should.equal(chunk.jwe.ciphertext);
+    });
+
   it('should fail if a chunk is inserted after preparing an upsert',
     async () => {
       const doc = structuredClone(mockData.doc1);
       await brEdvStorage.docs.insert({edvId: mockEdvId, doc});
       const options = {edvId: mockEdvId, docId: doc.id};
       const chunk = {index: 0, offset: 0, sequence: doc.sequence, jwe: doc.jwe};
-      const {write} = await brEdvStorage.chunks._prepareUpdate({
-        ...options, chunk
-      });
-      await brEdvStorage.chunks.update({
-        ...options, chunk: {...chunk, offset: 1}
-      });
-
       let error;
       try {
-        await brEdvStorage.chunks._update(write);
+        await brEdvStorage.chunks.update({
+          ...options, chunk,
+          storageGuard: () => brEdvStorage.chunks.update({
+            ...options, chunk: {...chunk, offset: 1}
+          })
+        });
       } catch(e) {
         error = e;
       }
@@ -351,11 +378,12 @@ describe('chunks API', () => {
       let result;
       let error;
       try {
-        const {write} = await brEdvStorage.chunks._prepareUpdate({
-          ...options, chunk
+        result = await brEdvStorage.chunks.update({
+          ...options, chunk,
+          storageGuard: () => brEdvStorage.chunks.remove({
+            ...options, chunkIndex: 0
+          })
         });
-        await brEdvStorage.chunks.remove({...options, chunkIndex: 0});
-        result = await brEdvStorage.chunks._update(write);
       } catch(e) {
         error = e;
       }
@@ -375,27 +403,27 @@ describe('chunks API', () => {
     await brEdvStorage.chunks.update({...options, chunk});
     const before = await brEdvStorage.chunks.getTotalSize(options);
 
-    const {write} = await brEdvStorage.chunks._prepareUpdate({
-      ...options, chunk
-    });
     const next = {...doc, sequence: doc.sequence + 1};
-    await brEdvStorage.docs.update({edvId: mockEdvId, doc: next});
-    await brEdvStorage.chunks.update({
-      ...options, chunk: {...chunk, sequence: next.sequence}
-    });
-    const after = await brEdvStorage.chunks.getTotalSize(options);
-    after.size.should.equal(before.size);
-
     let result;
     let error;
     try {
-      result = await brEdvStorage.chunks._update(write);
+      result = await brEdvStorage.chunks.update({
+        ...options, chunk,
+        storageGuard: async () => {
+          await brEdvStorage.docs.update({edvId: mockEdvId, doc: next});
+          await brEdvStorage.chunks.update({
+            ...options, chunk: {...chunk, sequence: next.sequence}
+          });
+        }
+      });
     } catch(e) {
       error = e;
     }
     should.not.exist(result);
     should.exist(error);
     error.name.should.equal('DuplicateError');
+    const after = await brEdvStorage.chunks.getTotalSize(options);
+    after.size.should.equal(before.size);
     const {chunk: stored} = await brEdvStorage.chunks.get({
       ...options, chunkIndex: 0
     });
