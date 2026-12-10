@@ -42,6 +42,31 @@ describe('docs.insert API', () => {
     record.doc.should.eql(doc);
   });
 
+  it('should fail to insert when the storage guard rejects', async () => {
+    const edvId = mockEdvId;
+    const doc = {...mockData.doc1, id: await helpers.generateRandom()};
+    const denied = new Error('Insufficient storage.');
+    let error;
+    try {
+      await brEdvStorage.docs.insert({
+        edvId, doc,
+        storageGuard: async ({storage}) => {
+          storage.should.be.above(0);
+          throw denied;
+        }
+      });
+    } catch(e) {
+      error = e;
+    }
+    should.exist(error);
+    error.should.equal(denied);
+    const record = await collection.findOne({
+      localEdvId: localMockEdvId,
+      'doc.id': doc.id
+    });
+    should.not.exist(record);
+  });
+
   // test various sequence numbers
   for(const test of helpers.sequenceNumberTests) {
     it(test.title, async () => {
