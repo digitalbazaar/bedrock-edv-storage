@@ -1,10 +1,14 @@
 # bedrock-edv-storage ChangeLog
 
-## Unreleased
+## 21.6.0 - 2026-12-dd
 
 ### Changed
-- Calculate document and chunk storage from their BSON size.
-- Report meter usage using `compute` in place of `operations`.
+- Count each BSON byte of a stored document or chunk record as one storage
+  unit.
+- Report EDV operation counts as `compute`.
+
+### Removed
+- Remove the fixed `storageCost.document` and `storageCost.chunk` settings.
 
 ## 21.5.4 - 2026-11-20
 
