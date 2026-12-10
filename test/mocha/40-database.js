@@ -2,8 +2,10 @@
  * Copyright (c) 2018-2026 Digital Bazaar, Inc.
  */
 import * as brEdvStorage from '@bedrock/edv-storage';
+import * as database from '@bedrock/mongodb';
 import * as helpers from './helpers.js';
 import {driver as _didKeyDriver} from '@digitalbazaar/did-method-key';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {config} from '@bedrock/core';
 import {mockData} from './mock.data.js';
 
@@ -302,3 +304,65 @@ describe('Chunks Database Tests', () => {
     });
   });
 });
+
+// reading the stored record's BSON size separately adds a MongoDB round trip
+// each update preserves that record's BSON size, so it can proceed even when
+// the storage limit check denies growth
+describe('Database Regression Tests', () => {
+  beforeEach(async () => {
+    await helpers.prepareDatabase();
+  });
+
+  it('should update a document in one command with a limit check', async () => {
+    const doc = structuredClone(mockData.doc1);
+    const edvId = mockEdvId;
+    await brEdvStorage.docs.insert({edvId, doc});
+
+    for(const hasRoomToGrow of [true, false]) {
+      doc.sequence++;
+      const commands = await _getMongoCommands(() =>
+        brEdvStorage.docs.update({
+          edvId, doc, storageGuard: () => hasRoomToGrow
+        }));
+      commands.length.should.equal(1);
+      commands[0].should.equal('findAndModify edv-storage-doc');
+    }
+  });
+
+  it('should update a chunk in two commands with a limit check', async () => {
+    const doc = structuredClone(mockData.doc1);
+    await brEdvStorage.docs.insert({edvId: mockEdvId, doc});
+    const options = {edvId: mockEdvId, docId: doc.id};
+    const chunk = {index: 0, offset: 0, sequence: doc.sequence, jwe: doc.jwe};
+    await brEdvStorage.chunks.update({...options, chunk});
+
+    for(const hasRoomToGrow of [true, false]) {
+      const commands = await _getMongoCommands(() =>
+        brEdvStorage.chunks.update({
+          ...options, chunk, storageGuard: () => hasRoomToGrow
+        }));
+      commands.length.should.equal(2);
+      // read the document to check that its sequence matches the chunk's
+      commands[0].should.equal('find edv-storage-doc');
+      commands[1].should.equal('findAndModify edv-storage-chunk');
+    }
+  });
+});
+
+async function _getMongoCommands(operation) {
+  const commands = [];
+  const scope = new AsyncLocalStorage();
+  const {client} = database;
+  const onCommandStarted = ({command, commandName, databaseName}) => {
+    if(scope.getStore() && databaseName === database.db.databaseName) {
+      commands.push(`${commandName} ${command[commandName]}`);
+    }
+  };
+  client.on('commandStarted', onCommandStarted);
+  try {
+    await scope.run(true, operation);
+    return commands;
+  } finally {
+    client.off('commandStarted', onCommandStarted);
+  }
+}
