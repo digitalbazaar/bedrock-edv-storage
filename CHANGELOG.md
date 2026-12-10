@@ -1,5 +1,11 @@
 # bedrock-edv-storage ChangeLog
 
+## Unreleased
+
+### Changed
+- Calculate document and chunk storage from their BSON size.
+- Report meter usage using `compute` in place of `operations`.
+
 ## 21.5.4 - 2026-11-20
 
 ### Changed
