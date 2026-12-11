@@ -6,6 +6,7 @@
 - Count each BSON byte of a stored document or chunk record as one storage
   unit.
 - Report EDV operation counts as `compute`.
+- Require `@bedrock/meter-usage-reporter@10.4`.
 
 ### Removed
 - Remove the fixed `storageCost.document` and `storageCost.chunk` settings.
