@@ -1,6 +1,6 @@
 # bedrock-edv-storage ChangeLog
 
-## 21.6.0 - 2026-12-dd
+## 21.6.0 - 2026-12-11
 
 ### Changed
 - Count each BSON byte of a stored document or chunk record as one storage
